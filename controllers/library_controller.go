@@ -50,7 +50,8 @@ func (c *LibraryController) Start() {
 		fmt.Println("5. Return Book")
 		fmt.Println("6. List Available Books")
 		fmt.Println("7. List Borrowed Books (by Member ID)")
-		fmt.Println("8. Exit")
+		fmt.Println("8. Reserve Book")
+		fmt.Println("9. Exit")
 
 		choice := c.readInt("Choose an option: ")
 
@@ -70,6 +71,8 @@ func (c *LibraryController) Start() {
 		case 7:
 			c.listBorrowedBooks()
 		case 8:
+			c.reserveBook()
+		case 9:
 			fmt.Println("Goodbye!")
 			return
 		default:
@@ -153,5 +156,17 @@ func (c *LibraryController) listBorrowedBooks() {
 	fmt.Printf("\nBooks borrowed by Member %d:\n", memberID)
 	for _, b := range books {
 		fmt.Printf("ID: %d | Title: %s | Author: %s\n", b.ID, b.Title, b.Author)
+	}
+}
+
+func (c *LibraryController) reserveBook() {
+	bookID := c.readInt("Enter Book ID to reserve: ")
+	memberID := c.readInt("Enter your Member ID: ")
+
+	fmt.Println("Sending reservation request...")
+	if err := c.library.ReserveBook(bookID, memberID); err != nil {
+		fmt.Printf("Reservation failed: %v\n", err)
+	} else {
+		fmt.Println("✓ Book RESERVED! You have 5 seconds to borrow it (Menu → Borrow Reserved Book)")
 	}
 }

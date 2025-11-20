@@ -3,6 +3,7 @@ package services
 import (
 	"errors"
 	"library_management/models"
+	"sync"
 )
 
 type LibraryManager interface {
@@ -14,70 +15,85 @@ type LibraryManager interface {
 	ListBorrowedBooks(memberID int) []models.Book
 	RegisterMember(member models.Member)
 	GetMember(memberID int) (models.Member, bool)
+	ReserveBook(bookID, memberID int) error
+}
+
+type ReservationRequest struct {
+	BookID     int
+	MemberID   int
+	ResponseCh chan error 
 }
 
 type Library struct {
-	books   map[int]models.Book   
-	members map[int]models.Member 
+	Books     map[int]models.Book
+	Members   map[int]models.Member
+	Mu        sync.RWMutex
+	ReserveCh chan ReservationRequest 
 }
 
 func NewLibrary() *Library {
-	return &Library{
-		books:   make(map[int]models.Book),
-		members: make(map[int]models.Member),
+	lib := &Library{
+		Books:     make(map[int]models.Book),
+		Members:   make(map[int]models.Member),
+		ReserveCh: make(chan ReservationRequest, 100), 
+		Mu:        sync.RWMutex{},                     
 	}
+	return lib
 }
 
 func (l *Library) AddBook(book models.Book) {
-	book.Status = "Available"
-	l.books[book.ID] = book
+	l.Mu.Lock()
+	defer l.Mu.Unlock()
+	book.Status = string(models.BookAvailable)
+	book.ReservedBy = nil
+	l.Books[book.ID] = book
 }
 
 func (l *Library) RemoveBook(bookID int) {
-	delete(l.books, bookID)
+	delete(l.Books, bookID)
 }
 
 func (l *Library) RegisterMember(member models.Member) {
-	l.members[member.ID] = member
+	l.Members[member.ID] = member
 }
 
 func (l *Library) GetMember(memberID int) (models.Member, bool) {
-	m, ok := l.members[memberID]
+	m, ok := l.Members[memberID]
 	return m, ok
 }
 
 func (l *Library) BorrowBook(bookID, memberID int) error {
-	book, exists := l.books[bookID]
+	book, exists := l.Books[bookID]
 	if !exists {
 		return errors.New("book not found")
 	}
-	if book.Status == "Borrowed" {
+	if book.Status == string(models.BookBorrowed) {
 		return errors.New("book is already borrowed")
 	}
-	member, exists := l.members[memberID]
+	member, exists := l.Members[memberID]
 	if !exists {
 		return errors.New("member not found")
 	}
 
 	book.Status = "Borrowed"
-	l.books[bookID] = book
+	l.Books[bookID] = book
 
 	member.BorrowedBooks = append(member.BorrowedBooks, book)
-	l.members[memberID] = member
+	l.Members[memberID] = member
 
 	return nil
 }
 
 func (l *Library) ReturnBook(bookID, memberID int) error {
-	book, exists := l.books[bookID]
+	book, exists := l.Books[bookID]
 	if !exists {
 		return errors.New("book not found")
 	}
-	if book.Status == "Available" {
+	if book.Status == string(models.BookAvailable) {
 		return errors.New("book is not borrowed")
 	}
 
-	member, exists := l.members[memberID]
+	member, exists := l.Members[memberID]
 	if !exists {
 		return errors.New("member not found")
 	}
@@ -89,18 +105,18 @@ func (l *Library) ReturnBook(bookID, memberID int) error {
 		}
 	}
 	member.BorrowedBooks = newBorrowed
-	l.members[memberID] = member
+	l.Members[memberID] = member
 
 	book.Status = "Available"
-	l.books[bookID] = book
+	l.Books[bookID] = book
 
 	return nil
 }
 
 func (l *Library) ListAvailableBooks() []models.Book {
 	var available []models.Book
-	for _, book := range l.books {
-		if book.Status == "Available" {
+	for _, book := range l.Books {
+		if book.Status == string(models.BookAvailable) {
 			available = append(available, book)
 		}
 	}
@@ -108,8 +124,20 @@ func (l *Library) ListAvailableBooks() []models.Book {
 }
 
 func (l *Library) ListBorrowedBooks(memberID int) []models.Book {
-	if member, ok := l.members[memberID]; ok {
+	if member, ok := l.Members[memberID]; ok {
 		return member.BorrowedBooks
 	}
 	return []models.Book{}
+}
+
+// ReserveBook sends a reservation request to the concurrent worker
+func (l *Library) ReserveBook(bookID, memberID int) error {
+	responseCh := make(chan error, 1)
+	req := ReservationRequest{
+		BookID:     bookID,
+		MemberID:   memberID,
+		ResponseCh: responseCh,
+	}
+	l.ReserveCh <- req
+	return <-responseCh
 }
